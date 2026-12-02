@@ -482,13 +482,24 @@ const getServerLessModelData = async () => {
 	};
 };
 
-const getRowsCount = async tableName => {
+const getRowsCount = async ({ schemaName, tableName, logger }) => {
 	try {
-		const record = await execute(`SELECT count(*) AS COUNT FROM ${tableName};`);
+		const record = await execute(`SELECT count(*) AS COUNT FROM "${schemaName}"."${tableName}";`);
 		return _.get(record, '[0][0].longValue');
-	} catch {
-		return '';
+	} catch (err) {
+		logTableWarning({
+			logger,
+			schemaName,
+			tableName,
+			message: `Could not count the rows, so no sample data is read: ${err.message}`,
+		});
+		return 0;
 	}
+};
+
+const logTableWarning = ({ logger, schemaName, tableName, message }) => {
+	logger.error(`"${schemaName}"."${tableName}": ${message}`);
+	logger.progress({ message, containerName: schemaName, entityName: tableName });
 };
 
 const getSampleDocSize = (count, recordSamplingSettings) => {
@@ -546,15 +557,28 @@ const getSuperPropertyType = property => {
 	return type;
 };
 
-const describeTable = async (schemaName, tableName) => {
+const describeTable = async ({ schemaName, tableName, logger }) => {
 	try {
-		const records = await redshift.redshiftDataInstance.describeTable({
-			...redshift.connectionParams,
-			Table: tableName,
-			Schema: schemaName,
-		});
-		return _.get(records, 'ColumnList').map(column => ({ name: column.name, type: column.typeName }));
+		let columns = [];
+		let NextToken;
+		do {
+			const result = await redshift.redshiftDataInstance.describeTable({
+				...redshift.connectionParams,
+				Table: tableName,
+				Schema: schemaName,
+				NextToken,
+			});
+			columns = columns.concat(result.ColumnList.map(column => ({ name: column.name, type: column.typeName })));
+			NextToken = result.NextToken;
+		} while (NextToken);
+		return columns;
 	} catch (err) {
+		logTableWarning({
+			logger,
+			schemaName,
+			tableName,
+			message: `Could not read the column types, so SUPER columns get no structure and no sample data: ${err.message}`,
+		});
 		return [];
 	}
 };
@@ -571,12 +595,13 @@ const handleJsonString = value => {
 	}
 };
 
-const getDocuments = async (schemaName, tableName, quantity, recordSamplingSettings) => {
-	const limit = getSampleDocSize(quantity, recordSamplingSettings);
-	const columns = await describeTable(schemaName, tableName);
+const getDocuments = async ({ schemaName, tableName, columns, recordSamplingSettings, logger }) => {
 	if (!tableHasColumnsOfSuperType(columns)) {
 		return [];
 	}
+	const quantity = await getRowsCount({ schemaName, tableName, logger });
+	logger.info(`Found ${quantity} documents: "${schemaName}"."${tableName}"`);
+	const limit = getSampleDocSize(quantity, recordSamplingSettings);
 	const records = await execute(`SELECT * FROM "${schemaName}"."${tableName}" LIMIT ${limit};`);
 	const documents = records
 		.map(document =>
@@ -612,18 +637,12 @@ const filterNull = row => {
 	}, {});
 };
 
-const getJsonSchema = async ({ documents, schemaName, tableName, logger }) => {
-	try {
-		let rows = await describeTable(schemaName, tableName);
-		rows = rows.filter(row => row.type === 'super');
-		return {
-			properties: getJsonSchemaFromRows(documents, rows),
-		};
-	} catch (err) {
-		logger.error(err);
-		return { properties: {} };
-	}
-};
+const getJsonSchema = ({ documents, columns }) => ({
+	properties: getJsonSchemaFromRows(
+		documents,
+		columns.filter(column => column.type === 'super'),
+	),
+});
 
 const getJsonSchemaFromRows = (documents, rows) => {
 	const properties = rows.reduce((properties, row) => {
@@ -682,7 +701,7 @@ module.exports = {
 	getTableDDL,
 	getSchemaQuota,
 	getViewDDL,
-	getRowsCount,
+	describeTable,
 	getDocuments,
 	getJsonSchema,
 	getModelData,
