@@ -3,6 +3,9 @@
 const redshiftHelper = require('./helpers/redshiftHelper');
 const _ = require('lodash');
 
+// The Redshift Data API throttles bursts of parallel requests (ThrottlingException: Rate exceeded)
+const PARALLEL_REQUESTS_LIMIT = 5;
+
 // Delete once v7.8.3 is released
 const getHiddenKeys = hiddenKeys => [...hiddenKeys, 'password'];
 
@@ -31,16 +34,16 @@ const testConnection = async (connectionInfo, logger, cb) => {
 	}
 };
 
-const getDbCollectionsNames = async (connectionInfo, loggerInstance, cb) => {
+const getDbCollectionsNames = async (connectionInfo, loggerInstance, cb, app) => {
+	const async = app.require('async');
 	const logger = createLogger('Retrieving databases and tables information', loggerInstance);
 	await connect(connectionInfo, loggerInstance, cb);
 	try {
 		const redshiftSchemaNames = await redshiftHelper.getSchemaNames();
 		logger.info(`Schema names: ${JSON.stringify(redshiftSchemaNames)}`);
-		const dbCollectionNamePromises = redshiftSchemaNames.map(schemaName =>
+		const dbCollectionNames = await mapItems(async, redshiftSchemaNames, PARALLEL_REQUESTS_LIMIT, schemaName =>
 			redshiftHelper.getSchemaCollectionNames(schemaName, logger),
 		);
-		const dbCollectionNames = await Promise.all(dbCollectionNamePromises);
 		cb(null, dbCollectionNames);
 	} catch (err) {
 		logger.error(err);
@@ -67,24 +70,24 @@ const getDbCollectionsData = async (data, loggerInstance, cb, app) => {
 			logger.info(`Getting schema information: ${schema}`);
 			const containerData = await redshiftHelper.getContainerData(schema);
 
-			const tablesPackages = await mapItems(async, entities.tables, 100, async table => {
-				const fullTableName = `"${schema}"."${table}"`;
-
+			const tablesPackages = await mapItems(async, entities.tables, PARALLEL_REQUESTS_LIMIT, async table => {
 				logger.info(`Start getting data from table: "${schema}"."${table}"`);
 				logger.progress({ message: `Start getting data from table`, containerName: schema, entityName: table });
 
 				logger.info(`Getting DDL: "${schema}"."${table}"`);
 				const ddl = await redshiftHelper.getTableDDL(schema, table);
 
+				logger.info(`Getting column types: "${schema}"."${table}"`);
+				const columns = await redshiftHelper.describeTable({ schemaName: schema, tableName: table, logger });
+
 				logger.info(`Getting documents: "${schema}"."${table}"`);
-				const quantity = await redshiftHelper.getRowsCount(fullTableName);
-				logger.info(`Found ${quantity} documents: "${schema}"."${table}"`);
-				const documents = await redshiftHelper.getDocuments(
-					schema,
-					table,
-					quantity,
-					data.recordSamplingSettings,
-				);
+				const documents = await redshiftHelper.getDocuments({
+					schemaName: schema,
+					tableName: table,
+					columns,
+					recordSamplingSettings: data.recordSamplingSettings,
+					logger,
+				});
 
 				logger.info(`Fetching record for JSON schema inference: "${schema}"."${table}"`);
 				logger.progress({
@@ -92,12 +95,7 @@ const getDbCollectionsData = async (data, loggerInstance, cb, app) => {
 					containerName: schema,
 					entityName: table,
 				});
-				const jsonSchema = await redshiftHelper.getJsonSchema({
-					documents,
-					schemaName: schema,
-					tableName: table,
-					logger,
-				});
+				const jsonSchema = redshiftHelper.getJsonSchema({ documents, columns });
 
 				logger.info(`Schema inference: "${schema}"."${table}"`);
 				logger.progress({ message: `Schema inference`, containerName: schema, entityName: table });
@@ -127,7 +125,7 @@ const getDbCollectionsData = async (data, loggerInstance, cb, app) => {
 				};
 			});
 
-			const views = await mapItems(async, entities.views, 100, async view => {
+			const views = await mapItems(async, entities.views, PARALLEL_REQUESTS_LIMIT, async view => {
 				logger.info(`Start getting data from view: "${schema}"."${view}"`);
 				logger.progress({ message: `Start getting data from view`, containerName: schema, entityName: view });
 
