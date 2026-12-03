@@ -689,6 +689,7 @@ const handleComplexTypesDocuments = (jsonSchema, documents) => {
 };
 
 module.exports = {
+	noConnectionError,
 	execute,
 	connect,
 	testConnection,
