@@ -502,11 +502,13 @@ const logTableWarning = ({ logger, schemaName, tableName, message }) => {
 	logger.progress({ message, containerName: schemaName, entityName: tableName });
 };
 
-const getSampleDocSize = (count, recordSamplingSettings) => {
+const getSampleDocSize = async ({ schemaName, tableName, recordSamplingSettings, logger }) => {
 	if (recordSamplingSettings.active === 'absolute') {
 		return Number(recordSamplingSettings.absolute.value);
 	}
 
+	const count = await getRowsCount({ schemaName, tableName, logger });
+	logger.info(`Found ${count} documents: "${schemaName}"."${tableName}"`);
 	const limit = Math.ceil((count * recordSamplingSettings.relative.value) / 100);
 
 	return Math.min(limit, recordSamplingSettings.maxValue);
@@ -599,9 +601,7 @@ const getDocuments = async ({ schemaName, tableName, columns, recordSamplingSett
 	if (!tableHasColumnsOfSuperType(columns)) {
 		return [];
 	}
-	const quantity = await getRowsCount({ schemaName, tableName, logger });
-	logger.info(`Found ${quantity} documents: "${schemaName}"."${tableName}"`);
-	const limit = getSampleDocSize(quantity, recordSamplingSettings);
+	const limit = await getSampleDocSize({ schemaName, tableName, recordSamplingSettings, logger });
 	const records = await execute(`SELECT * FROM "${schemaName}"."${tableName}" LIMIT ${limit};`);
 	const documents = records
 		.map(document =>
