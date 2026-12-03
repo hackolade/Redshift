@@ -1,19 +1,13 @@
-const getTablesDDLQuery = (schemaName, tableName) =>
-	`SELECT
-table_id,
-REGEXP_REPLACE (schemaname, '^zzzzzzzz', '') AS schemaname,
-REGEXP_REPLACE (tablename, '^zzzzzzzz', '') AS tablename,
-seq,
-ddl
+const getTablesDDLQuery = (schemaName, tableName) => {
+	const tableFilter = `n.nspname = '${schemaName}' AND c.relname = '${tableName}'`;
+
+	return `SELECT
+    table_id,
+    schemaname,
+    tablename,
+    seq,
+    ddl
 FROM
-(
-    SELECT
-        table_id,
-        schemaname,
-        tablename,
-        seq,
-        ddl
-    FROM
         (
             SELECT
                 c.oid :: bigint as table_id,
@@ -26,6 +20,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -38,6 +33,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -50,6 +46,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 table_id,
@@ -124,6 +121,7 @@ FROM
                         AND a.attnum = adef.adnum
                     WHERE
                         c.relkind = 'r'
+                        AND ${tableFilter}
                         AND a.attnum > 0
                     ORDER BY
                         a.attnum
@@ -143,6 +141,7 @@ FROM
                     INNER JOIN pg_namespace AS n ON n.oid = c.relnamespace
                 WHERE
                     c.relkind = 'r'
+                    AND ${tableFilter}
                 ORDER BY
                     seq
             )
@@ -158,6 +157,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -186,6 +186,7 @@ FROM
                 ) t ON t.id = c.oid
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -214,6 +215,7 @@ FROM
                 ) t ON t.id = c.oid
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -232,6 +234,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -245,6 +248,7 @@ FROM
                 INNER JOIN pg_attribute AS a ON c.oid = a.attrelid
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
                 AND a.attisdistkey IS TRUE
                 AND a.attnum > 0
             UNION
@@ -271,6 +275,7 @@ FROM
                         INNER JOIN pg_attribute AS a ON c.oid = a.attrelid
                     WHERE
                         c.relkind = 'r'
+                        AND ${tableFilter}
                         AND abs(a.attsortkeyord) > 0
                         AND a.attnum > 0
                     group by
@@ -296,6 +301,7 @@ FROM
                     INNER JOIN pg_attribute AS a ON c.oid = a.attrelid
                 WHERE
                     c.relkind = 'r'
+                    AND ${tableFilter}
                     AND abs(a.attsortkeyord) > 0
                     AND a.attnum > 0
                 ORDER BY
@@ -314,6 +320,7 @@ FROM
                 INNER JOIN pg_attribute AS a ON c.oid = a.attrelid
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
                 AND abs(a.attsortkeyord) > 0
                 AND a.attnum > 0
             UNION
@@ -328,6 +335,7 @@ FROM
                 INNER JOIN pg_class AS c ON n.oid = c.relnamespace
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -344,7 +352,7 @@ FROM
                 INNER JOIN pg_class AS c ON c.oid = des.objoid
                 INNER JOIN pg_namespace AS n ON n.oid = c.relnamespace
                 LEFT JOIN pg_attribute AS a ON c.oid = a.attrelid AND des.objsubid = a.attnum
-            WHERE c.relkind = 'r'
+            WHERE c.relkind = 'r' AND ${tableFilter}
             UNION
             SELECT
                 c.oid :: bigint as table_id,
@@ -358,35 +366,11 @@ FROM
                 INNER JOIN pg_user AS u ON c.relowner = u.usesysid
             WHERE
                 c.relkind = 'r'
+                AND ${tableFilter}
         )
-    UNION
-    (
-        SELECT
-            c.oid :: bigint as table_id,
-            'zzzzzzzz' || n.nspname AS schemaname,
-            'zzzzzzzz' || c.relname AS tablename,
-            700000000 + CAST(con.oid AS INT) AS seq,
-            'ALTER TABLE ' + QUOTE_IDENT(n.nspname) + '.' + QUOTE_IDENT(c.relname) + ' ADD ' + pg_get_constraintdef(con.oid) :: VARCHAR(1024) + ';' AS ddl
-        FROM
-            pg_constraint AS con
-            INNER JOIN pg_class AS c ON c.relnamespace = con.connamespace
-            AND c.oid = con.conrelid
-            INNER JOIN pg_namespace AS n ON n.oid = c.relnamespace
-        WHERE
-            c.relkind = 'r'
-            AND con.contype = 'f'
-        ORDER BY
-            seq
-    )
-    ORDER BY
-        table_id,
-        schemaname,
-        tablename,
-        seq
-)
-WHERE
-tablename = '${tableName}'
-AND schemaname = '${schemaName}';`;
+ORDER BY
+    seq;`;
+};
 
 const getViewsDDLQuery = (schemaName, viewName) =>
 	`SELECT 'create view '|| nc.nspname::information_schema.sql_identifier ||'.'|| c.relname::information_schema.sql_identifier ||' as '||
