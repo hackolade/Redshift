@@ -63,116 +63,228 @@ const getDbCollectionsData = async (data, loggerInstance, cb, app) => {
 		logger.info('Getting cluster information');
 		const modelData = await redshiftHelper.getModelData();
 
-		const packages = await dataBaseNames.reduce(async (packagesPromise, schema) => {
-			const packages = await packagesPromise;
-			const entities = redshiftHelper.splitTableAndViewNames(collections[schema]);
+		const { packages, skippedEntities } = await dataBaseNames.reduce(
+			async (resultPromise, schema) => {
+				const result = await resultPromise;
 
-			logger.info(`Getting schema information: ${schema}`);
-			const containerData = await redshiftHelper.getContainerData(schema);
-
-			const tablesPackages = await mapItems(async, entities.tables, PARALLEL_REQUESTS_LIMIT, async table => {
-				logger.info(`Start getting data from table: "${schema}"."${table}"`);
-				logger.progress({ message: `Start getting data from table`, containerName: schema, entityName: table });
-
-				logger.info(`Getting DDL: "${schema}"."${table}"`);
-				const ddl = await redshiftHelper.getTableDDL(schema, table);
-
-				logger.info(`Getting column types: "${schema}"."${table}"`);
-				const columns = await redshiftHelper.describeTable({ schemaName: schema, tableName: table, logger });
-
-				logger.info(`Getting documents: "${schema}"."${table}"`);
-				const documents = await redshiftHelper.getDocuments({
-					schemaName: schema,
-					tableName: table,
-					columns,
+				const schemaResult = await getSchemaPackages({
+					async,
+					schema,
+					entityNames: collections[schema],
 					recordSamplingSettings: data.recordSamplingSettings,
 					logger,
 				});
 
-				logger.info(`Fetching record for JSON schema inference: "${schema}"."${table}"`);
-				logger.progress({
-					message: `Fetching record for JSON schema inference`,
-					containerName: schema,
-					entityName: table,
-				});
-				const jsonSchema = redshiftHelper.getJsonSchema({ documents, columns });
-
-				logger.info(`Schema inference: "${schema}"."${table}"`);
-				logger.progress({ message: `Schema inference`, containerName: schema, entityName: table });
-				const handledDocuments = redshiftHelper.handleComplexTypesDocuments(jsonSchema, documents);
-
-				logger.info(`Data retrieved successfully: "${schema}"."${table}"`);
-				logger.progress({ message: `Data retrieved successfully`, containerName: schema, entityName: table });
-
 				return {
-					dbName: schema,
-					collectionName: table,
-					entityLevel: {},
-					documents: handledDocuments,
-					views: [],
-					ddl: {
-						script: ddl,
-						type: 'redshift',
-						takeAllDdlProperties: true,
-					},
-					emptyBucket: false,
-					validation: {
-						jsonSchema,
-					},
-					bucketInfo: {
-						...containerData,
-					},
+					packages: [...result.packages, ...schemaResult.packages],
+					skippedEntities: [...result.skippedEntities, ...schemaResult.skippedEntities],
 				};
-			});
+			},
 
-			const views = await mapItems(async, entities.views, PARALLEL_REQUESTS_LIMIT, async view => {
-				logger.info(`Start getting data from view: "${schema}"."${view}"`);
-				logger.progress({ message: `Start getting data from view`, containerName: schema, entityName: view });
+			Promise.resolve({ packages: [], skippedEntities: [] }),
+		);
 
-				logger.info(`Get view DDL: "${schema}"."${view}"`);
-				const ddl = await redshiftHelper.getViewDDL(schema, view);
+		if (_.isEmpty(skippedEntities)) {
+			cb(null, packages, modelData);
+			return;
+		}
 
-				logger.info(`Get view description: "${schema}"."${view}"`);
-				const description = await redshiftHelper.getViewDescription(view);
+		if (_.isEmpty(packages)) {
+			throw new Error(`None of the selected entities could be reverse-engineered: ${skippedEntities[0].reason}`);
+		}
 
-				logger.info(`Data retrieved successfully: "${schema}"."${view}"`);
-				logger.progress({ message: `Data retrieved successfully`, containerName: schema, entityName: view });
-
-				return {
-					name: view,
-					data: {
-						description,
-					},
-					ddl: {
-						script: ddl,
-						type: 'redshift',
-					},
-				};
-			});
-
-			if (_.isEmpty(views)) {
-				return [...packages, ...tablesPackages];
-			}
-
-			const viewPackage = {
-				dbName: schema,
-				entityLevel: {},
-				views,
-				emptyBucket: false,
-				bucketInfo: {
-					...containerData,
-				},
-			};
-
-			return [...packages, ...tablesPackages, viewPackage];
-		}, Promise.resolve([]));
-
-		cb(null, packages.filter(Boolean), modelData);
+		cb(null, packages, { ...modelData, warning: createSkippedEntitiesWarning(skippedEntities) });
 	} catch (err) {
-		err = logger.error(err);
-
-		cb(err);
+		logger.error(err);
+		cb({ message: err.message, stack: err.stack });
 	}
+};
+
+const getSchemaPackages = async ({ async, schema, entityNames, recordSamplingSettings, logger }) => {
+	const entities = redshiftHelper.splitTableAndViewNames(entityNames);
+
+	logger.info(`Getting schema information: ${schema}`);
+	const containerData = await redshiftHelper.getContainerData(schema);
+
+	const tablesResults = await mapItems(async, entities.tables, PARALLEL_REQUESTS_LIMIT, table =>
+		getEntityData({
+			schema,
+			entityName: table,
+			entityType: 'table',
+			logger,
+			getData: () => getTablePackage({ schema, table, containerData, recordSamplingSettings, logger }),
+		}),
+	);
+
+	const viewsResults = await mapItems(async, entities.views, PARALLEL_REQUESTS_LIMIT, view =>
+		getEntityData({
+			schema,
+			entityName: view,
+			entityType: 'view',
+			logger,
+			getData: () => getViewData({ schema, view, logger }),
+		}),
+	);
+
+	const tablesPackages = tablesResults.filter(({ skipped }) => !skipped).map(({ entityData }) => entityData);
+
+	const views = viewsResults.filter(({ skipped }) => !skipped).map(({ entityData }) => entityData);
+
+	const skippedEntities = [...tablesResults, ...viewsResults]
+		.filter(({ skipped }) => skipped)
+		.map(({ skipped }) => skipped);
+
+	if (_.isEmpty(views)) {
+		return { packages: tablesPackages, skippedEntities };
+	}
+
+	const viewPackage = {
+		dbName: schema,
+		entityLevel: {},
+		views,
+		emptyBucket: false,
+		bucketInfo: {
+			...containerData,
+		},
+	};
+
+	return { packages: [...tablesPackages, viewPackage], skippedEntities };
+};
+
+const getTablePackage = async ({ schema, table, containerData, recordSamplingSettings, logger }) => {
+	logger.info(`Start getting data from table: "${schema}"."${table}"`);
+	logger.progress({ message: `Start getting data from table`, containerName: schema, entityName: table });
+
+	logger.info(`Getting DDL: "${schema}"."${table}"`);
+	const ddl = await redshiftHelper.getTableDDL(schema, table);
+
+	logger.info(`Getting column types: "${schema}"."${table}"`);
+	const columns = await redshiftHelper.describeTable({ schemaName: schema, tableName: table, logger });
+
+	logger.info(`Getting documents: "${schema}"."${table}"`);
+	const documents = await redshiftHelper.getDocuments({
+		schemaName: schema,
+		tableName: table,
+		columns,
+		recordSamplingSettings,
+		logger,
+	});
+
+	logger.info(`Fetching record for JSON schema inference: "${schema}"."${table}"`);
+	logger.progress({
+		message: `Fetching record for JSON schema inference`,
+		containerName: schema,
+		entityName: table,
+	});
+	const jsonSchema = redshiftHelper.getJsonSchema({ documents, columns });
+
+	logger.info(`Schema inference: "${schema}"."${table}"`);
+	logger.progress({ message: `Schema inference`, containerName: schema, entityName: table });
+	const handledDocuments = redshiftHelper.handleComplexTypesDocuments(jsonSchema, documents);
+
+	logger.info(`Data retrieved successfully: "${schema}"."${table}"`);
+	logger.progress({ message: `Data retrieved successfully`, containerName: schema, entityName: table });
+
+	return {
+		dbName: schema,
+		collectionName: table,
+		entityLevel: {},
+		documents: handledDocuments,
+		views: [],
+		ddl: {
+			script: ddl,
+			type: 'redshift',
+			takeAllDdlProperties: true,
+		},
+		emptyBucket: false,
+		validation: {
+			jsonSchema,
+		},
+		bucketInfo: {
+			...containerData,
+		},
+	};
+};
+
+const getViewData = async ({ schema, view, logger }) => {
+	logger.info(`Start getting data from view: "${schema}"."${view}"`);
+	logger.progress({ message: `Start getting data from view`, containerName: schema, entityName: view });
+
+	logger.info(`Get view DDL: "${schema}"."${view}"`);
+	const ddl = await redshiftHelper.getViewDDL(schema, view);
+
+	logger.info(`Get view description: "${schema}"."${view}"`);
+	const description = await redshiftHelper.getViewDescription(view);
+
+	logger.info(`Data retrieved successfully: "${schema}"."${view}"`);
+	logger.progress({ message: `Data retrieved successfully`, containerName: schema, entityName: view });
+
+	return {
+		name: view,
+		data: {
+			description,
+		},
+		ddl: {
+			script: ddl,
+			type: 'redshift',
+		},
+	};
+};
+
+const getEntityData = async ({ schema, entityName, entityType, logger, getData }) => {
+	try {
+		return { entityData: await getData() };
+	} catch (err) {
+		if (isConnectionError(err)) {
+			throw err;
+		}
+
+		const reason = err.message;
+		logger.error(`"${schema}"."${entityName}" was not reverse-engineered: ${reason}`);
+		logger.progress({ message: `Not reverse-engineered: ${reason}`, containerName: schema, entityName });
+
+		return { skipped: { schema, entityName, entityType, reason } };
+	}
+};
+
+const CONNECTION_ERROR_NAMES = new Set([
+	'AccessDeniedException',
+	'CredentialsProviderError',
+	'ExpiredToken',
+	'ExpiredTokenException',
+	'InvalidClientTokenId',
+	'InvalidSignatureException',
+	'UnrecognizedClientException',
+]);
+
+const NETWORK_ERROR_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN']);
+
+const isConnectionError = err =>
+	err === redshiftHelper.noConnectionError ||
+	CONNECTION_ERROR_NAMES.has(err?.name) ||
+	NETWORK_ERROR_CODES.has(err?.code) ||
+	NETWORK_ERROR_CODES.has(err?.cause?.code);
+
+const MAX_SKIPPED_ENTITIES_IN_WARNING = 10;
+
+const createSkippedEntitiesWarning = skippedEntities => {
+	const lines = skippedEntities
+		.slice(0, MAX_SKIPPED_ENTITIES_IN_WARNING)
+		.map(({ schema, entityName, entityType, reason }) => `"${schema}"."${entityName}" (${entityType}): ${reason}`);
+
+	const moreCount = skippedEntities.length - lines.length;
+	const moreLines = moreCount > 0 ? [`...and ${moreCount} more.`] : [];
+
+	return {
+		title: 'Reverse-Engineering',
+		message: [
+			'The following entities were not reverse-engineered:',
+			...lines,
+			...moreLines,
+			'See the log file for details.',
+		].join('\n'),
+		openLog: true,
+	};
 };
 
 const handleError = (logger, error, cb) => {
