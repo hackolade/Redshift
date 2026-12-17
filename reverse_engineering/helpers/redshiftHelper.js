@@ -14,6 +14,7 @@ let types = {};
 let helperLogger;
 
 let redshift = null;
+let externalSchemaNamesPromise = null;
 
 const getParamsForConnect = connectionInfo => {
 	const { accessKeyId, secretAccessKey, region, sessionToken } = connectionInfo;
@@ -37,6 +38,10 @@ const getParamsForConnect = connectionInfo => {
 
 const connect = async (connectionInfo, logger) => {
 	helperLogger = logger;
+	// A Fetch reconnects for one schema and keeps the external schemas read since Connect
+	if (!connectionInfo.data?.databaseName) {
+		externalSchemaNamesPromise = null;
+	}
 	const {
 		clusterIdentifier,
 		databaseName,
@@ -238,10 +243,32 @@ const getAllTables = async (params, logger) => {
 	return tablesResponse.Tables.concat(await getAllTables({ ...params, NextToken: tablesResponse.NextToken }, logger));
 };
 
+const getExternalSchemaNames = logger => {
+	if (!externalSchemaNamesPromise) {
+		// eskind 1 (Data Catalog) and 2 (Hive metastore) are Spectrum schemas; their tables are not listed.
+		externalSchemaNamesPromise = execute('SELECT schemaname FROM svv_external_schemas WHERE eskind IN (1, 2);')
+			.then(records => new Set(records.map(record => _.get(record, '[0].stringValue'))))
+			.catch(err => {
+				logger.error(`External schemas could not be read, so their tables are listed as usual: ${err.message}`);
+				return new Set();
+			});
+	}
+
+	return externalSchemaNamesPromise;
+};
+
 const getSchemaCollectionNames = async (schemaName, logger) => {
-	const tables = await getAllTables({ ...redshift.connectionParams, SchemaPattern: schemaName }, logger);
+	const externalSchemaNames = await getExternalSchemaNames(logger);
+	if (externalSchemaNames.has(schemaName)) {
+		return { dbName: schemaName, dbCollections: [], views: [], isEmpty: true };
+	}
+
+	const tables = await getAllTables(
+		{ ...redshift.connectionParams, SchemaPattern: schemaName.replace(/[\\_%]/g, String.raw`\$&`) },
+		logger,
+	);
 	const tableNames = tables
-		.filter(({ type }) => type === 'TABLE' || type === 'VIEW')
+		.filter(({ schema, type }) => schema === schemaName && (type === 'TABLE' || type === 'VIEW'))
 		.map(({ name, type }) => markViewName(name, type));
 
 	logger.info(`Found ${tableNames.length} tables and views in schema "${schemaName}"`);
@@ -249,6 +276,7 @@ const getSchemaCollectionNames = async (schemaName, logger) => {
 	return {
 		dbName: schemaName,
 		dbCollections: tableNames,
+		views: [],
 		isEmpty: _.isEmpty(tableNames),
 	};
 };

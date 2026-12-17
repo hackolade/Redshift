@@ -34,11 +34,28 @@ const testConnection = async (connectionInfo, logger, cb) => {
 	}
 };
 
+const getDatabases = async (connectionInfo, loggerInstance, cb) => {
+	const logger = createLogger('Retrieving schemas', loggerInstance);
+	await connect(connectionInfo, loggerInstance, cb);
+	try {
+		cb(null, await redshiftHelper.getSchemaNames());
+	} catch (err) {
+		logger.error(err);
+		cb({ message: err.message, stack: err.stack });
+	}
+};
+
 const getDbCollectionsNames = async (connectionInfo, loggerInstance, cb, app) => {
 	const async = app.require('async');
 	const logger = createLogger('Retrieving databases and tables information', loggerInstance);
 	await connect(connectionInfo, loggerInstance, cb);
 	try {
+		const schemaToFetch = connectionInfo.data?.databaseName;
+		if (schemaToFetch) {
+			cb(null, [await redshiftHelper.getSchemaCollectionNames(schemaToFetch, logger)]);
+			return;
+		}
+
 		const redshiftSchemaNames = await redshiftHelper.getSchemaNames();
 		logger.info(`Schema names: ${JSON.stringify(redshiftSchemaNames)}`);
 		const dbCollectionNames = await mapItems(async, redshiftSchemaNames, PARALLEL_REQUESTS_LIMIT, schemaName =>
@@ -101,7 +118,20 @@ const getDbCollectionsData = async (data, loggerInstance, cb, app) => {
 };
 
 const getSchemaPackages = async ({ async, schema, entityNames, recordSamplingSettings, logger }) => {
-	const entities = redshiftHelper.splitTableAndViewNames(entityNames);
+	const { entityData: names, skipped: skippedSchema } = _.isEmpty(entityNames)
+		? await getEntityData({
+				schema,
+				entityType: 'schema',
+				logger,
+				getData: async () => (await redshiftHelper.getSchemaCollectionNames(schema, logger)).dbCollections,
+			})
+		: { entityData: entityNames };
+
+	if (skippedSchema) {
+		return { packages: [], skippedEntities: [skippedSchema] };
+	}
+
+	const entities = redshiftHelper.splitTableAndViewNames(names);
 
 	logger.info(`Getting schema information: ${schema}`);
 	const containerData = await redshiftHelper.getContainerData(schema);
@@ -240,7 +270,8 @@ const getEntityData = async ({ schema, entityName, entityType, logger, getData }
 		}
 
 		const reason = err.message;
-		logger.error(`"${schema}"."${entityName}" was not reverse-engineered: ${reason}`);
+		const entityPath = entityName ? `"${schema}"."${entityName}"` : `"${schema}"`;
+		logger.error(`${entityPath} was not reverse-engineered: ${reason}`);
 		logger.progress({ message: `Not reverse-engineered: ${reason}`, containerName: schema, entityName });
 
 		return { skipped: { schema, entityName, entityType, reason } };
@@ -270,7 +301,10 @@ const MAX_SKIPPED_ENTITIES_IN_WARNING = 10;
 const createSkippedEntitiesWarning = skippedEntities => {
 	const lines = skippedEntities
 		.slice(0, MAX_SKIPPED_ENTITIES_IN_WARNING)
-		.map(({ schema, entityName, entityType, reason }) => `"${schema}"."${entityName}" (${entityType}): ${reason}`);
+		.map(({ schema, entityName, entityType, reason }) => {
+			const entityPath = entityName ? `"${schema}"."${entityName}"` : `"${schema}"`;
+			return `${entityPath} (${entityType}): ${reason}`;
+		});
 
 	const moreCount = skippedEntities.length - lines.length;
 	const moreLines = moreCount > 0 ? [`...and ${moreCount} more.`] : [];
@@ -341,6 +375,7 @@ module.exports = {
 	connect,
 	disconnect,
 	testConnection,
+	getDatabases,
 	getDbCollectionsNames,
 	getDbCollectionsData,
 };
