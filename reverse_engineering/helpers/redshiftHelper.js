@@ -4,6 +4,7 @@ const _ = require('lodash');
 const redshiftClient = require('@aws-sdk/client-redshift');
 const redshiftData = require('@aws-sdk/client-redshift-data');
 const redshiftLess = require('@aws-sdk/client-redshift-serverless');
+const { defaultProvider } = require('@aws-sdk/credential-provider-node');
 const ddlViewCreationHelper = require('./ddlViewCreationHelper');
 const { hckFetchAwsSdkHttpHandler } = require('@hackolade/fetch');
 
@@ -16,14 +17,16 @@ let helperLogger;
 let redshift = null;
 let externalSchemaNamesPromise = null;
 
-const getParamsForConnect = connectionInfo => {
+const getParamsForConnect = ({ connectionInfo, requestHandler }) => {
 	const { accessKeyId, secretAccessKey, region, sessionToken } = connectionInfo;
 	const params = {
 		...(region === 'none' ? {} : { region }),
 		maxAttempts: 5,
+		requestHandler,
 	};
 	if (!accessKeyId || !secretAccessKey) {
-		return params;
+		// Left to themselves, the AWS clients use this same provider but don't give it their request handler for SSO
+		return { ...params, credentials: defaultProvider({ clientConfig: { requestHandler } }) };
 	}
 
 	return {
@@ -50,10 +53,7 @@ const connect = async (connectionInfo, logger) => {
 		queryRequestTimeout,
 	} = connectionInfo;
 	const requestHandler = hckFetchAwsSdkHttpHandler({ requestTimeout: queryRequestTimeout });
-	const params = {
-		...getParamsForConnect(connectionInfo),
-		requestHandler,
-	};
+	const params = getParamsForConnect({ connectionInfo, requestHandler });
 	const redshiftDataInstance = new redshiftData.RedshiftData({
 		apiVersion: '2019-12-20',
 		...params,
