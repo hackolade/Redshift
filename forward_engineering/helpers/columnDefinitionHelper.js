@@ -1,6 +1,9 @@
 const { toUpper, toLower, chain, partition, get } = require('lodash');
 const { commentIfDeactivated } = require('./commentDeactivatedHelper');
 
+// Quoted values, INTERVAL literals, NULL and function calls are valid SQL as they are
+const isIntervalExpression = value => /^(?:'|interval\b|null$)|\(/i.test(value);
+
 module.exports = app => {
 	const templates = require('../configs/templates');
 	const assignTemplates = app.require('@hackolade/ddl-fe-utils').assignTemplates;
@@ -14,6 +17,10 @@ module.exports = app => {
 			if (columnDefinition.timePrecision && !Number.isNaN(columnDefinition.timePrecision)) {
 				resultType = `${type}(${columnDefinition.timePrecision})`;
 			}
+		}
+
+		if (isInterval(type)) {
+			resultType = decorateInterval(type, columnDefinition);
 		}
 
 		if (['VARCHAR', 'CHAR', 'CHARACTER', 'VARBYTE'].includes(type)) {
@@ -53,7 +60,37 @@ module.exports = app => {
 
 	const isTimestamp = type => ['TIME', 'TIMESTAMP', 'TIMESTAMPTZ', 'TIMETZ'].includes(toUpper(type));
 
+	const isInterval = type => toUpper(type) === 'INTERVAL';
+
+	const decorateInterval = (type, { intervalOptions, timePrecision }) => {
+		if (!intervalOptions) {
+			return type;
+		}
+
+		const qualifiedType = `${type} ${toUpper(intervalOptions)}`;
+		const canHavePrecision = qualifiedType.endsWith('SECOND');
+
+		return canHavePrecision && hasValue(timePrecision) ? `${qualifiedType}(${timePrecision})` : qualifiedType;
+	};
+
+	const getIntervalProperties = ({ type, jsonSchema }) => {
+		if (!isInterval(type)) {
+			return {};
+		}
+
+		return {
+			intervalOptions: jsonSchema.intervalOptions,
+			timePrecision: jsonSchema.timePrecision,
+		};
+	};
+
 	const escapeString = str => str.replace(/^'([\S\s]+)'$/, '$1').replace(/'/g, "''");
+
+	const getIntervalDefault = defaultValue => {
+		const value = String(defaultValue).trim();
+
+		return !value || isIntervalExpression(value) ? value : `'${escapeString(value)}'`;
+	};
 
 	const getDefault = (type, defaultValue) => {
 		const constantsValues = ['current_timestamp', 'current_user', 'null'];
@@ -62,6 +99,8 @@ module.exports = app => {
 			return `'${escapeString(String(defaultValue))}'`;
 		} else if (toUpper(type) === 'BOOLEAN') {
 			return toUpper(defaultValue);
+		} else if (isInterval(type)) {
+			return getIntervalDefault(defaultValue);
 		}
 
 		return defaultValue;
@@ -161,6 +200,7 @@ module.exports = app => {
 		getARN,
 		decorateType,
 		getCollationKeyword,
+		getIntervalProperties,
 		getDefault,
 		getColumnComments,
 		getColumnsDefinitions,

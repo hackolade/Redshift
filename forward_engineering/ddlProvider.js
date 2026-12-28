@@ -35,6 +35,7 @@ module.exports = (baseProvider, options, app) => {
 	const {
 		decorateType,
 		getCollationKeyword,
+		getIntervalProperties,
 		getDefault,
 		getQuota,
 		getIdentity,
@@ -497,6 +498,7 @@ module.exports = (baseProvider, options, app) => {
 					collate: jsonSchema.collate,
 					caseSensitivity: jsonSchema.caseSensitivity,
 				}),
+				...getIntervalProperties({ type: columnDefinition.type, jsonSchema }),
 				identity: getIdentityDefinition(jsonSchema),
 				reference: '',
 			};

@@ -48,5 +48,6 @@ module.exports = {
 	TIMETZ: {
 		format: 'hh:mm:ssof',
 	},
+	INTERVAL: {},
 	VARBYTE: {},
 };
