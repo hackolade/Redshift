@@ -33,16 +33,25 @@
  * 		},
  * }
  */
- {
+{
 	"modify": {
 		"field": [
-            {
+			{
 				"from": {
 					"type": "varbyte",
 					"length": 1024000
 				},
 				"to": {
 					"hasMaxLength": true
+				}
+			},
+			{
+				"from": {
+					"type": "interval"
+				},
+				"to": {
+					"type": "varchar",
+					"format": "duration"
 				}
 			}
 		]
