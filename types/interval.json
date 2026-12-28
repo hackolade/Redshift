@@ -7,14 +7,7 @@
 	"hiddenOnEntity": "view",
 	"sample": "1 day 02:03:04",
 	"defaultValues": {
-		"primaryKey": false,
-		"intervalOptions": "DAY TO SECOND",
-		"default": "",
-		"enum": [],
-		"sample": "",
-		"comments": "",
-		"pattern": "",
-		"format": ""
+		"intervalOptions": "DAY TO SECOND"
 	},
 	"descriptor": [
 		{
