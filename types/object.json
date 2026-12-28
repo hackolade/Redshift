@@ -24,6 +24,7 @@
 				"timestamptz",
 				"time",
 				"timetz",
+				"interval",
 				"super",
 				"varbyte",
 				"object"
