@@ -2,7 +2,7 @@ const { toUpper, toLower, chain, partition, get } = require('lodash');
 const { commentIfDeactivated } = require('./commentDeactivatedHelper');
 
 // Quoted values, INTERVAL literals, NULL and function calls are valid SQL as they are
-const isIntervalExpression = value => /^(?:'|interval\b|null$)|\(/i.test(value);
+const isIntervalExpression = value => /(?:^(?:'|interval\b|null$))|\(/i.test(value);
 
 module.exports = app => {
 	const templates = require('../configs/templates');
