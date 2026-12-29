@@ -1,0 +1,18 @@
+{
+	"name": "interval",
+	"erdAbbreviation": "<intrvl>",
+	"dtdAbbreviation": "{intrvl}",
+	"parentType": "string",
+	"useSample": true,
+	"hiddenOnEntity": "view",
+	"sample": "1 day 02:03:04",
+	"defaultValues": {
+		"intervalOptions": "DAY TO SECOND"
+	},
+	"descriptor": [
+		{
+			"mode": "interval",
+			"format": "PnYnMnDTnHnMnS"
+		}
+	]
+}

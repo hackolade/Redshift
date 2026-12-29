@@ -33,17 +33,59 @@
  * 		},
  * }
  */
- {
+{
 	"modify": {
 		"field": [
-            {
+			{
 				"from": {
 					"type": "binary",
-                    "mode": "varbinary",
+					"mode": "varbinary",
 					"hasMaxLength": true
 				},
 				"to": {
 					"length": 1024000
+				}
+			},
+			{
+				"from": {
+					"type": "varchar",
+					"format": "duration"
+				},
+				"to": {
+					"mode": "interval",
+					"intervalOptions": "DAY TO SECOND"
+				}
+			},
+			{
+				"from": {
+					"type": "nvarchar",
+					"format": "duration"
+				},
+				"to": {
+					"mode": "interval",
+					"intervalOptions": "DAY TO SECOND"
+				}
+			},
+			{
+				"from": {
+					"type": "varchar",
+					"format": "duration",
+					"length": { "type": "RegExp", "value": "\\d" }
+				},
+				"to": {
+					"mode": "varchar",
+					"intervalOptions": ""
+				}
+			},
+			{
+				"from": {
+					"type": "nvarchar",
+					"format": "duration",
+					"length": { "type": "RegExp", "value": "\\d" }
+				},
+				"to": {
+					"mode": "nvarchar",
+					"intervalOptions": ""
 				}
 			}
 		]
