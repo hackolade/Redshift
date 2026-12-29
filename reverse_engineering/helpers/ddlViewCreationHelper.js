@@ -94,6 +94,22 @@ FROM
                                 'CHARACTER',
                                 'CHAR'
                             )
+                            WHEN STRPOS(
+                                UPPER(format_type(a.atttypid, a.atttypmod)),
+                                'INTERVALY2M'
+                            ) > 0 THEN REPLACE(
+                                UPPER(format_type(a.atttypid, a.atttypmod)),
+                                'INTERVALY2M',
+                                'INTERVAL YEAR TO MONTH'
+                            )
+                            WHEN STRPOS(
+                                UPPER(format_type(a.atttypid, a.atttypmod)),
+                                'INTERVALD2S'
+                            ) > 0 THEN REPLACE(
+                                UPPER(format_type(a.atttypid, a.atttypmod)),
+                                'INTERVALD2S',
+                                'INTERVAL DAY TO SECOND'
+                            )
                             ELSE UPPER(format_type(a.atttypid, a.atttypmod))
                         END AS col_datatype,
                         CASE
